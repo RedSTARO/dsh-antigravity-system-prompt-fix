@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Antigravity system prompt compatibility",
+    "description": "Rewords four exact phrases in the system instruction sent to Google Antigravity (PR #225). Session history and other providers are unchanged. Enable alongside dsh-plugin-subscriptions and select an Antigravity model. Experimental: tested offline with subscriptions 0.9.14. Disable when the subscription plugin includes the fix."
+  }
+}

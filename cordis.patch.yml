@@ -1,0 +1,3 @@
+- insert:
+    - id: antigravity-system-prompt-fix
+      name: '@local/antigravity-system-prompt-fix'

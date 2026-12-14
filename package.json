@@ -5,7 +5,7 @@
   "type": "module",
   "license": "MIT",
   "description": "Applies the Antigravity system prompt compatibility fix at the subscription adapter boundary.",
-  "engines": { "dsh": ">=0.2.2-rc.5 <0.2.3-0" },
+  "engines": { "dsh": ">=0.2.2-rc.5 <0.4.0-0" },
   "exports": {
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",

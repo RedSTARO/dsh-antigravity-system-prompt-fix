@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { apply } from '../index.js';
+import { apply, inject } from '../index.js';
 
 const original = [
   'You are an AI agent powered by DeepSeek Harness.',
@@ -14,153 +14,106 @@ const normalized = [
   'You are interacting with the user through the DSH Web GUI whose URL the runtime context names.',
   'Browser DOM, routes, and screenshots are available only after explicit inspection.',
 ];
-const text = text => Object.freeze({ type: 'text', text });
-const message = (role, ...content) => Object.freeze({ role, content: Object.freeze(content) });
-const request = (messages, controls = {}) => Object.freeze({ messages: Object.freeze(messages), ...controls });
+const section = (name, text, extra) => Object.freeze({ name, text, order: 42, ...extra });
+const identity = section('harness:identity', original[0]);
+const presentation = (...sections) => Object.freeze({
+  sections: Object.freeze(sections),
+  contexts: Object.freeze([section('app:web-surface', original[3])]),
+  variables: Object.freeze({ provider: 'antigravity', name: original[0] }),
+});
+const selection = Object.freeze({ modelSelection: Object.freeze({ provider: 'antigravity', model: 'test' }) });
 
-class AntigravityAdapter {
-  async selectedOptions(options, account) {
-    this.last = options;
-    return Object.freeze({ options, wireModel: 'wire-model', profile: this.profile, account });
-  }
-  streamAccount() {}
-  generate() {}
-}
-
-class AccountPreferencesAdapter {
-  constructor(adapter, provider = 'antigravity') { this.options = { adapter, provider }; }
-}
-
-function mount(initial = new AntigravityAdapter()) {
-  const registry = new Map();
-  const listeners = new Set();
-  const warnings = [];
-  const put = (provider, adapter) => {
-    if (adapter) registry.set(provider, { adapter });
-    else registry.delete(provider);
-    for (const callback of listeners) callback();
-  };
-  if (initial) put('antigravity', new AccountPreferencesAdapter(initial));
-  let dispose;
-  apply({
-    llm: { adapters: registry },
-    logger: { warn: warning => warnings.push(warning) },
-    inject(services) { assert.deepEqual(services, ['systemPrompt']); },
-    effect: register => { dispose = register(); },
-    on(event, listener) {
-      assert.equal(event, 'llm/adapters-updated');
-      listeners.add(listener);
-      return () => listeners.delete(listener);
+// No registry, provider, runtime packages or sibling plugins are needed.
+function mount(t) {
+  let listener;
+  let removals = 0;
+  assert.deepEqual(inject, ['systemPrompt']);
+  const dispose = apply(Object.freeze({
+    on(name, fn) {
+      assert.equal(name, 'system-prompt/assemble');
+      assert.equal(listener, undefined);
+      listener = fn;
+      return () => { removals++; };
     },
+  }));
+  t.after(() => {
+    if (!removals) dispose();
+    assert.equal(removals, 1);
   });
-  return { put, adapter: initial, warnings, dispose, listeners };
+  return { listener, dispose };
 }
 
-test('changes all four exact phrases in the selected explicit system text only', async t => {
-  const { adapter, dispose } = mount();
-  t.after(dispose);
-  const literal = 'Inspect C:/Program Files/DeepSeek Harness/config.json.';
+test('changes only four literal phrases in the appropriate sections returned by next()', async t => {
+  const { listener } = mount(t);
+  const path = 'C:/Program Files/DeepSeek Harness/config.json';
   const almost = original[0].slice(0, -1) + '!';
-  const system = [literal, ...original, almost, original[0]].join('\r\n\r\n');
-  const input = request([
-    message('system', text('Ignored fallback.')),
-    message('user', text(original[0])),
-    message('assistant', text(original[1])),
-    message('tool', text(original[2])),
-  ], { system, signal: new AbortController().signal, tools: [] });
-  adapter.profile = { thinkingLevel: 'HIGH' };
-  const selected = await adapter.selectedOptions(input, 'fake-account');
-  assert.equal(selected.options.system, [literal, ...normalized, almost, normalized[0]].join('\r\n\r\n'));
-  assert.equal(selected.options.messages, input.messages);
-  assert.equal(selected.options.signal, input.signal);
-  assert.equal(selected.options.tools, input.tools);
-  assert.equal(selected.profile, adapter.profile);
-  assert.equal(selected.wireModel, 'wire-model');
-  assert.equal(selected.account, 'fake-account');
-  assert.equal(adapter.last, input);
-  assert.equal(input.system, system);
-});
-
-test('normalizes the serializer fallback in order without touching frozen messages', async t => {
-  const { adapter, dispose } = mount();
-  t.after(dispose);
-  const input = request([
-    message('system', text(original[0]), { type: 'reasoning', text: 'Excluded.' }, text('Custom text')),
-    message('user', text(original[1])),
-    message('system', text(original[3])),
+  const source = section('harness:source', `${original[1]} ${path}`, { interpolate: false, replacement: original[1] });
+  const web = section('app:web-surface', `${original[2]}\r\n${original[3]} ${original[3]}`);
+  const personal = section('deployment:persona-prefix', original.join(' '));
+  const policy = section('policy', original[0]);
+  const tool = section('tool:test', original[1]);
+  const entry = presentation(section('harness:identity', almost));
+  const downstream = presentation(identity, personal, policy, tool, source, web);
+  let nextCalls = 0;
+  const result = await listener(entry, selection, async () => { nextCalls++; return downstream; });
+  assert.equal(nextCalls, 1);
+  assert.deepEqual(result.sections, [
+    { ...identity, text: normalized[0] }, personal, policy, tool,
+    { ...source, text: `${normalized[1]} ${path}` },
+    { ...web, text: `${normalized[2]}\r\n${normalized[3]} ${normalized[3]}` },
   ]);
-  const selected = await adapter.selectedOptions(input);
-  assert.equal(selected.options.system, [normalized[0], 'Custom text', normalized[3]].join('\n\n'));
-  assert.equal(selected.options.messages, input.messages);
-  assert.equal(input.messages[0].content[0].text, original[0]);
-  assert.equal(Object.hasOwn(input, 'system'), false);
+  for (const i of [1, 2, 3]) assert.equal(result.sections[i], downstream.sections[i]);
+  assert.equal(result.variables, downstream.variables);
+  assert.equal(result.contexts, downstream.contexts);
+  assert.equal(downstream.sections[0].text, original[0]);
+  assert.equal(entry.sections[0].text, almost);
+  assert.equal(await listener(result, selection, async () => result), result);
 });
 
-test('preserves absent, empty, unmatched and nonstandard image system instructions', async t => {
-  const { adapter, dispose } = mount();
-  t.after(dispose);
-  const fallback = [message('system', text(original[0]))];
-  for (const input of [
-    request([], {}),
-    request(fallback, { system: '' }),
-    request(fallback, { system: 'Keep DeepSeek Harness named here.' }),
-    request([message('system', text(original[0]), { type: 'image' })]),
-  ]) {
-    assert.equal((await adapter.selectedOptions(input)).options, input);
+test('uses the captured provider only, not a model id, stale session, variable or inferred route', async t => {
+  const { listener } = mount(t);
+  const input = presentation(identity);
+  const stale = { agent: { options: selection.modelSelection }, session: { requestContext: () => selection.modelSelection } };
+  const contexts = [undefined, null, {}, stale, ...['', 'other', 'Antigravity', 'antigravity-extra', 'pool'].map(provider => ({
+    ...stale, modelSelection: { provider, model: 'antigravity' },
+  }))];
+  for (const context of contexts) {
+    let calls = 0;
+    assert.equal(await listener(input, context, async () => { calls++; return input; }), input);
+    assert.equal(calls, 1);
   }
-});
-
-test('patches adapter replacements, restores removed adapters and ignores unrelated providers', async () => {
-  const { adapter, put, dispose, listeners } = mount();
-  const input = request([], { system: original[0] });
-  const later = new AntigravityAdapter();
-  const unrelated = new AntigravityAdapter();
-  put('other', new AccountPreferencesAdapter(unrelated, 'other'));
-  assert.equal((await unrelated.selectedOptions(input)).options, input);
-
-  const firstWrapper = adapter.selectedOptions;
-  put('antigravity', new AccountPreferencesAdapter(adapter));
-  assert.equal(adapter.selectedOptions, firstWrapper);
-  put('antigravity', new AccountPreferencesAdapter(later));
-  assert.equal(Object.hasOwn(adapter, 'selectedOptions'), false);
-  assert.equal((await adapter.selectedOptions(input)).options, input);
-  assert.equal((await later.selectedOptions(input)).options.system, normalized[0]);
-
-  put('antigravity', undefined);
-  assert.equal(Object.hasOwn(later, 'selectedOptions'), false);
-  put('antigravity', new AccountPreferencesAdapter(later));
-  dispose();
-  assert.equal(Object.hasOwn(later, 'selectedOptions'), false);
-  assert.equal(listeners.size, 0);
-});
-
-test('does not replace a subsequent wrapper and stops altering in-flight selections after unload', async () => {
-  const adapter = new AntigravityAdapter();
   const { promise, resolve } = Promise.withResolvers();
-  adapter.selectedOptions = () => promise;
-  const { dispose } = mount(adapter);
-  const input = request([], { system: original[0] });
-  const pending = adapter.selectedOptions(input);
-  const laterWrapper = adapter.selectedOptions.bind(adapter);
-  adapter.selectedOptions = laterWrapper;
-  dispose();
-  resolve({ options: input });
-  assert.equal(adapter.selectedOptions, laterWrapper);
-  assert.equal((await pending).options, input);
-  assert.equal((await adapter.selectedOptions(input)).options, input);
+  const pending = listener(input, selection, () => promise);
+  assert.equal(await listener(input, stale, async () => input), input);
+  resolve(input);
+  assert.equal((await pending).sections[0].text, normalized[0]);
 });
 
-test('unsupported adapters stay untouched and only warn once until the next topology change to a supported shape', async () => {
-  const { put, dispose, warnings } = mount(null);
-  try {
-    const unknown = { async selectedOptions(options) { return { options }; } };
-    put('antigravity', new AccountPreferencesAdapter(unknown));
-    put('antigravity', new AccountPreferencesAdapter(unknown));
-    assert.equal(warnings.length, 1);
-    const input = request([], { system: original[0] });
-    assert.equal((await unknown.selectedOptions(input)).options, input);
-    const adapter = new AntigravityAdapter();
-    put('antigravity', new AccountPreferencesAdapter(adapter));
-    assert.equal((await adapter.selectedOptions(input)).options.system, normalized[0]);
-  } finally { dispose(); }
+test('passes through complete, retired, legacy, unmatched and malformed presentations', async t => {
+  const { listener } = mount(t);
+  const legacy = 'You are interacting with the user through the DeepSeek Harness Web GUI at https://example.invalid. ';
+  for (const input of [
+    undefined, null, {}, { sections: {} }, presentation(), presentation(null),
+    presentation(identity, { name: 'unknown', text: 1, order: 0 }),
+    presentation({ name: 'harness:identity', text: original[0] }),
+    presentation(identity, section('exclusive', original[1], { complete: true })),
+    presentation(section('harness:identity', original[0], { retire: true })),
+    presentation(section('app:web-surface', legacy + original[3])),
+    presentation(section('harness:identity', original[0].slice(0, -1) + '!')),
+    presentation(section('harness:identity', ''), section('harness:source', original[0])),
+  ]) assert.equal(await listener(input, selection, async () => input), input);
+});
+
+test('preserves errors and never applies pending changes after abort or unload', async t => {
+  const { listener, dispose } = mount(t);
+  const input = presentation(identity);
+  const failure = new Error('assembly failed');
+  await assert.rejects(listener(input, selection, async () => { throw failure; }), err => err === failure);
+  const controller = new AbortController();
+  const canceled = listener(input, { ...selection, signal: controller.signal }, async () => input);
+  controller.abort();
+  assert.equal(await canceled, input);
+  const pending = listener(input, selection, async () => input);
+  dispose();
+  assert.equal(await pending, input);
 });

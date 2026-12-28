@@ -1,18 +1,27 @@
 # Antigravity 系统提示兼容修复
 
-独立的 DSH Host 扩展，为 `dsh-plugin-subscriptions` 的 Google Antigravity 生成请求实现 [PR #225](https://github.com/V1ki/dsh-plugin-subscriptions/pull/225) 的四条精确文案替换。与订阅插件一同安装，不替换其登录、模型目录、代理或重试逻辑。
+独立的 DSH Host 扩展。仅当当前步骤选用 `antigravity` 提供商时，在 DSH 组装系统提示的过程中替换四条固定文案。无需其他本地插件，也不注册模型或发起网络请求。
 
 ## 使用
 
-1. 先安装并启用 `dsh-plugin-subscriptions`，再在 DSH 的 **插件 → 添加插件**（**Plugins → Add plugin**）中选择本目录并启用。若已链接安装旧版，可停用后重新启用；若仍运行旧代码或 DSH 提示需要重启，请重启 DSH。
-2. 通过订阅插件登录 Google Antigravity，在会话中选用其模型。本扩展无需配置。停用后，后续请求恢复订阅插件的原始行为。
+在 DSH 的 **插件 → 添加插件** 中选择本目录并启用，无需配置。运行环境已提供 `antigravity` 路由时，在会话中选择该提供商的模型即可。没有该路由时，插件不作替换。
 
 ## 修改范围
 
-只为 Antigravity 适配器传给请求序列化器的 `systemInstruction` 处理四条固定句子。显式 `system` 优先（空字符串仍表示不发系统指令）；否则使用系统角色消息的文本。其他系统文本、运行时上下文、用户和工具消息、Session 历史均不改。普通流式、账号/池成员和适配器自身的非流式生成共享该边界；若手工传入的系统消息含图片且未提供显式 `system`，则保留原样。
+插件监听公开的 `system-prompt/assemble` 事件。只依据本步捕获的 `context.modelSelection.provider` 精确匹配，不从模型名、历史路由或账号、池标识推测提供商。等待 `next()` 完成后，只复制含有匹配原文的普通区段：
 
-这是针对 DSH `0.2.2-rc.5` 与 `dsh-plugin-subscriptions` `0.9.14` 的实验性兼容层，使用适配器私有结构，升级后需要复测；结构不匹配时不接管请求。如果订阅插件已合入等价修复，应禁用本扩展。该扩展不改变配额或重试策略，也不会修复真正的限流。
+- `harness:identity`：在身份说明中将 DeepSeek Harness 简写为 DSH。
+- `harness:source`：在实现路径说明中使用同一简写。
+- `app:web-surface`：在 Web GUI 说明中使用同一简写，另将浏览器上下文说明改述为 DOM、路由和截图仅能通过显式检查获得。
+
+其他区段、运行时上下文、变量、工具、权限和策略不变。完整提示覆盖（`complete`）、退役通知、旧会话中内嵌网址的 Web 段落不处理。插件不改变限额或重试逻辑。
+
+## 与旧版的区别
+
+DSH `0.3.0-rc.2` 与 `0.4.0-rc.1` 的 `llm/stream` 对 Agent 请求只读，`next()` 也不能接收替代请求。本插件不再拦截发送过程。手写 `system`、直接生成等未经过上述组装的调用，以及仅在后续分流时才选中 Antigravity 的请求均不处理。
+
+DSH 按正常流程把本步采用的文案记入新的 `system/message`。切换到其他提供商或停用插件后，下一次组装使用原文，DSH 可追加相应更新。此前记录不会被回写或删除，同一会话的历史中仍可能出现之前的文案。
 
 ## 验证
 
-`npm test` 运行本地测试。将 `DSH_INSTALL_DIR` 指向运行时 CLI 包目录、`DSH_TEST_SUBSCRIPTIONS_DIR` 指向已构建的订阅插件目录后，可使用该运行时执行同一测试套件。离线集成测试以假账号和假响应捕获真实适配器的流式与非流式请求，不使用 Google 账号或实际网络。
+在本目录执行 `npm test`。单元测试只需要 Node.js；若 `DSH_INSTALL_DIR` 指向 DSH CLI 包目录，还会运行离线集成测试。后者使用独立 Cordis 上下文、DSH 自带提示词服务和内存会话，验证四项替换、切换路由、历史保留、完整覆盖和重复挂载与卸载。测试不加载用户配置或持久化后端，不调用模型。

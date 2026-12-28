@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Antigravity 系统提示兼容修复",
-    "description": "仅替换发往 Google Antigravity 的系统指令中四条固定文案（PR #225），不改动会话历史或其他提供商。与 dsh-plugin-subscriptions 一起启用后选择 Antigravity 模型即可。实验性扩展，已用订阅插件 0.9.14 完成离线验证；上游包含修复后请停用本扩展。"
+    "description": "选择 antigravity 提供商后，在 DSH 组装系统提示时替换四条内置文案。DSH 正常记录新的系统消息。切换提供商或停用后不再替换，不改写已有记录。完整提示覆盖和不经过组装的调用不受影响。"
   }
 }

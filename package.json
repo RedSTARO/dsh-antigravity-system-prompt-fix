@@ -1,11 +1,10 @@
 {
   "name": "@local/antigravity-system-prompt-fix",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "type": "module",
   "license": "MIT",
   "description": "Rewords four built-in DSH system prompt phrases during assembly for the antigravity route.",
-  "engines": { "dsh": ">=0.2.2-rc.5 <0.4.0-0 || 0.4.0-rc.1" },
   "exports": {
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",
